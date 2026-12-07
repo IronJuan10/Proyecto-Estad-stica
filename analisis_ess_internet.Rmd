@@ -18,17 +18,58 @@ knitr::opts_chunk$set(
   fig.height = 4.5,
   fig.align = "center"
 )
+
+# Paquetes: se instalan solo si faltan
+paquetes <- c("nortest")
+faltan_paq <- paquetes[!vapply(paquetes, requireNamespace, logical(1), quietly = TRUE)]
+if (length(faltan_paq) > 0) install.packages(faltan_paq)
+library(nortest)
+
+alfa <- 0.05   # nivel de significación fijado para todos los contrastes
 ```
 
 # Pregunta y objetivos
 
 **Pregunta:** ¿Cómo varía el tiempo diario dedicado a internet entre las rondas 8 y 11 de la ESS en España?
 
-1. Describir el tiempo de uso diario registrado en cada ronda.
-2. Comparar las rondas con ANOVA de un factor y Kruskal-Wallis.
-3. Describir la proporción de respuestas válidas, no aplicables y sin respuesta por ronda.
+**Objetivo general:** analizar la evolución del tiempo diario dedicado a internet entre los usuarios frecuentes españoles de la ESS entre las rondas 8 y 11.
 
-Son objetivos provisionales, basados en las variables que incluye el CSV recibido.
+**Objetivos específicos:**
+
+1. **OE1.** Contrastar si la distribución del tiempo diario de uso de internet es igual en las cuatro rondas.
+2. **OE2.** Contrastar si el tiempo de uso en la ronda 11 es mayor que en la ronda 8.
+3. **OE3.** Contrastar si la proporción de respuestas válidas a **netustm** es independiente de la ronda.
+
+# Modelo conceptual e hipótesis
+
+| Variable | Papel | Escala |
+|---|---|---|
+| `netustm` (minutos/día) | Dependiente (respuesta) | Continua (razón) |
+| `ronda` (8, 9, 10, 11) | Independiente (factor) | Ordinal, tratada como nominal |
+| `valida` (sí/no) | Dependiente en OE3 | Nominal dicotómica |
+| `anweight` | Ponderación | Continua |
+| `gndr` (hombre/mujer) | Control / independiente en H4 | Nominal dicotómica |
+| `agea` (años) | Control / independiente en H5 | Continua (razón) |
+
+*Las variables `gndr` y `agea` solo se analizan si el CSV las incluye: hay que volver a descargar el extracto de la ESS añadiéndolas.*
+
+Nivel de significación: $\alpha = 0{,}05$.
+
+**H1 (OE1), bilateral.** Parámetro: medianas por ronda (y medias en la versión paramétrica).
+$$H_0: Me_8 = Me_9 = Me_{10} = Me_{11} \qquad H_1: \exists\, i \neq j \;:\; Me_i \neq Me_j$$
+$$H_0: \mu_8 = \mu_9 = \mu_{10} = \mu_{11} \qquad H_1: \exists\, i \neq j \;:\; \mu_i \neq \mu_j$$
+
+**H2 (OE2), unilateral derecha.** Parámetro: desplazamiento de localización entre dos rondas.
+$$H_0: Me_{11} \leq Me_8 \qquad H_1: Me_{11} > Me_8$$
+
+**H3 (OE3), independencia.** Parámetro: proporción de respuestas válidas por ronda.
+$$H_0: p_8 = p_9 = p_{10} = p_{11} \;(\text{ronda} \perp \text{validez}) \qquad H_1: \exists\, i \neq j \;:\; p_i \neq p_j$$
+
+**H4 (control por género), bilateral.** Parámetro: medianas de hombres y mujeres.
+$$H_0: Me_{H} = Me_{M} \qquad H_1: Me_{H} \neq Me_{M}$$
+
+**H5 (control por edad), unilateral izquierda.** Parámetro: correlación de Spearman entre edad y minutos.
+$$H_0: \rho_S \geq 0 \qquad H_1: \rho_S < 0$$
 
 # Datos y alcance
 
@@ -36,7 +77,7 @@ El archivo contiene España (**cntry = ES**) y las rondas 1 a 11. La única vari
 
 En las rondas 1 a 7, **netustm** aparece vacío en el archivo. El análisis de esta variable se limita a las rondas 8 a 11. El CSV no contiene edad, género ni un segundo factor explicativo; con este subconjunto no se puede hacer un ANOVA bifactorial ni comparar grupos demográficos.
 
-La ESS recomienda usar **anweight** como ponderación general. En un análisis de un solo país, **pspwght** también es adecuado y debe dar estimaciones equivalentes; en este archivo, ambas ponderaciones producen las mismas medias por ronda. Los contrastes clásicos de esta primera versión se calculan sobre la muestra sin ajuste del diseño muestral completo.
+La ESS recomienda usar **anweight** como ponderación general. En un análisis de un solo país, **pspwght** también es adecuado y debe dar estimaciones equivalentes; en este archivo, ambas ponderaciones producen las mismas medias por ronda. Los contrastes se calculan sin ponderar.
 
 # Importación y preparación
 
@@ -169,6 +210,58 @@ plot(
 axis(1, at = 8:11, labels = 8:11)
 ```
 
+## Distribución por ronda: histogramas y Q-Q
+
+```{r, fig.height = 6}
+par(mfrow = c(2, 2))
+for (r in levels(analisis$ronda)) {
+  x <- analisis$netustm[analisis$ronda == r]
+  hist(x, breaks = 40, col = "grey85", border = "white",
+       main = paste("Ronda", r), xlab = "Minutos/día", ylab = "Frecuencia")
+  abline(v = median(x), col = "firebrick", lwd = 2)
+}
+par(mfrow = c(1, 1))
+```
+
+```{r, fig.height = 6}
+par(mfrow = c(2, 2))
+for (r in levels(analisis$ronda)) {
+  x <- analisis$netustm[analisis$ronda == r]
+  qqnorm(x, main = paste("Normal Q-Q — ronda", r), pch = 20, cex = 0.5)
+  qqline(x, col = "firebrick", lwd = 2)
+}
+par(mfrow = c(1, 1))
+```
+
+Los histogramas muestran una asimetría positiva clara, y los gráficos Q-Q se separan de la recta en la cola derecha en las cuatro rondas.
+
+## Detección de valores atípicos (vallas de Tukey)
+
+Se usa el mismo criterio que dibuja el boxplot, calculado **dentro de cada ronda**: un valor es atípico si $x > Q_3 + 1{,}5 \cdot RIC$ o $x < Q_1 - 1{,}5 \cdot RIC$.
+
+```{r}
+atipicos <- do.call(rbind, lapply(levels(analisis$ronda), function(r) {
+  x <- analisis$netustm[analisis$ronda == r]
+  q <- quantile(x, c(0.25, 0.75)); ric <- diff(q)
+  valla_sup <- unname(q[2] + 1.5 * ric)
+  data.frame(
+    ronda = r, n = length(x),
+    valla_superior = valla_sup,
+    atipicos = sum(x > valla_sup | x < q[1] - 1.5 * ric),
+    valores_24h = sum(x >= 1440)
+  )
+}))
+knitr::kable(atipicos, digits = 1, caption = "Valores atípicos por ronda (criterio de Tukey)")
+
+# Versión recortada: los valores por encima de la valla se sustituyen por la valla
+analisis$valla_sup <- ave(analisis$netustm, analisis$ronda, FUN = function(x) {
+  q <- quantile(x, c(0.25, 0.75)); q[2] + 1.5 * diff(q)
+})
+analisis$netustm_recortado <- pmin(analisis$netustm, analisis$valla_sup)
+```
+
+**Decisión:** los atípicos **no se eliminan**. Son tiempos posibles en usuarios intensivos, y las pruebas por rangos (Kruskal-Wallis, Mann-Whitney) apenas se ven afectadas por ellos. Para comprobarlo, en Q4 se repiten los contrastes con una versión recortada en la que los valores extremos se sustituyen por la valla superior.
+
 # Contrastes entre rondas
 
 ## ANOVA de un factor
@@ -202,6 +295,39 @@ par(mfrow = c(1, 1))
 
 La prueba de Brown-Forsythe preliminar da **F(3, 5857) = 38,56**, **p < 0,001**, lo que indica varianzas distintas entre rondas. La distribución también es asimétrica. Por ello, se interpreta la ANOVA con cautela y se acompaña con Kruskal-Wallis.
 
+## Pruebas formales de normalidad y homocedasticidad
+
+Con más de 5.000 casos no se puede usar `shapiro.test` (admite como máximo 5.000). Se usa la prueba de **Lilliefors** (Kolmogorov-Smirnov para normalidad) en cada ronda, junto con los gráficos Q-Q.
+
+$$H_0: X \sim N(\mu, \sigma^2) \qquad H_1: X \not\sim N(\mu, \sigma^2)$$
+
+```{r}
+normalidad <- do.call(rbind, lapply(levels(analisis$ronda), function(r) {
+  x <- analisis$netustm[analisis$ronda == r]
+  data.frame(ronda = r, n = length(x),
+             asimetria = mean((x - mean(x))^3) / sd(x)^3,
+             p_lilliefors = lillie.test(x)$p.value)
+}))
+knitr::kable(normalidad, digits = 4, caption = "Prueba de normalidad de Lilliefors por ronda")
+```
+
+Para la homocedasticidad, además de Brown-Forsythe, se aplica **Fligner-Killeen**, robusto ante la falta de normalidad.
+
+$$H_0: \sigma^2_8 = \sigma^2_9 = \sigma^2_{10} = \sigma^2_{11} \qquad H_1: \exists\, i \neq j \;:\; \sigma^2_i \neq \sigma^2_j$$
+
+```{r}
+fligner.test(netustm ~ ronda, data = analisis)
+```
+
+**Justificación de la técnica:** se rechaza la normalidad en las cuatro rondas, la asimetría es positiva y las varianzas difieren. La prueba principal es **no paramétrica** (Kruskal-Wallis, y Mann-Whitney para H2). Como contraste paramétrico de comparación se usa la **ANOVA de Welch**, que no supone varianzas iguales; la ANOVA clásica se deja solo como referencia.
+
+## ANOVA de Welch (H1, versión paramétrica)
+
+```{r}
+prueba_welch <- oneway.test(netustm ~ ronda, data = analisis, var.equal = FALSE)
+prueba_welch
+```
+
 ## Kruskal-Wallis y comparaciones posteriores
 
 ```{r}
@@ -220,20 +346,195 @@ pairwise.wilcox.test(
 )
 ```
 
-Kruskal-Wallis también detecta diferencias globales entre rondas: **H(3) = 320,59**, **p < 0,001**, con **epsilon² ≈ 0,054**. Las comparaciones por pares con ajuste de Holm ayudarán a localizar qué rondas difieren; deben leerse junto a los tamaños de efecto y las medianas.
+Kruskal-Wallis también detecta diferencias globales entre rondas: **H(3) = 320,59**, **p < 0,001**, con **epsilon² ≈ 0,054**. Las comparaciones por pares con ajuste de Holm indican que todas las rondas difieren entre sí; la diferencia más pequeña es entre la 8 y la 9.
 
-# Interpretación provisional
+## U de Mann-Whitney unilateral: ronda 11 frente a ronda 8 (H2)
 
-En las respuestas válidas de España, las medianas aumentan de 120 minutos en la ronda 8 a 240 en las rondas 10 y 11. La media ponderada alcanza su máximo en la ronda 10 y desciende en la 11. Los contrastes indican que la distribución no es igual en todas las rondas, pero no explican por qué cambia.
+```{r}
+x8  <- analisis$netustm[analisis$ronda == "8"]
+x11 <- analisis$netustm[analisis$ronda == "11"]
+prueba_mw <- wilcox.test(x11, x8, alternative = "greater", exact = FALSE)
+prueba_mw
 
-La ESS recoge muestras transversales en distintas rondas, no un seguimiento de las mismas personas. Las diferencias pueden reflejar cambios temporales, composición de muestra o condiciones de recogida. No se debe presentar el resultado como efecto causal.
+# Tamaño del efecto: r = Z / raíz(N)
+z_mw <- qnorm(prueba_mw$p.value, lower.tail = FALSE)
+r_mw <- z_mw / sqrt(length(x8) + length(x11))
+c(mediana_ronda8 = median(x8), mediana_ronda11 = median(x11), r_efecto = r_mw)
+```
 
-# Limitaciones y siguiente paso
+## Chi-cuadrado de independencia: ronda × respuesta válida (H3)
 
-- El subconjunto solo tiene una variable sustantiva (**netustm**) y un país. No permite evaluar un segundo factor ni hacer un ANOVA bifactorial.
-- **netustm** está condicionada a un uso de internet frecuente. No permite describir los minutos de personas que no cumplen ese filtro.
-- El campo de minutos no está disponible en las rondas 1 a 7 de este archivo.
-- Los contrastes de esta primera versión usan pruebas clásicas y no corrigen por el diseño muestral completo. Las medias descriptivas sí usan la ponderación ESS.
-- Para ampliar el proyecto, se puede descargar también una variable explicativa como edad o género, si el grupo decide estudiar diferencias demográficas o incluir dos factores.
+```{r}
+datos_las_rondas$valida <- factor(
+  ifelse(datos_las_rondas$estado_netustm == "Válido", "Válida", "No válida"),
+  levels = c("Válida", "No válida")
+)
+tabla_validez <- table(Ronda = datos_las_rondas$essround,
+                       Respuesta = datos_las_rondas$valida)
+tabla_validez
 
-La decisión de añadir más variables debe acordarse con el grupo para que los objetivos y la pregunta del proyecto sigan siendo coherentes.
+prueba_chi <- chisq.test(tabla_validez)
+prueba_chi
+prueba_chi$expected  # supuesto: todas las frecuencias esperadas >= 5
+
+v_cramer <- sqrt(unname(prueba_chi$statistic) /
+                   (sum(tabla_validez) * (min(dim(tabla_validez)) - 1)))
+v_cramer
+round(prueba_chi$stdres, 2)  # residuos tipificados: |r| > 1,96 indica qué celdas contribuyen
+```
+
+## Análisis de sensibilidad a los atípicos
+
+```{r}
+sensibilidad <- data.frame(
+  contraste = c("Kruskal-Wallis", "ANOVA de Welch", "Mann-Whitney 11 > 8"),
+  p_original = c(
+    kruskal.test(netustm ~ ronda, data = analisis)$p.value,
+    prueba_welch$p.value,
+    prueba_mw$p.value
+  ),
+  p_recortado = c(
+    kruskal.test(netustm_recortado ~ ronda, data = analisis)$p.value,
+    oneway.test(netustm_recortado ~ ronda, data = analisis)$p.value,
+    wilcox.test(analisis$netustm_recortado[analisis$ronda == "11"],
+                analisis$netustm_recortado[analisis$ronda == "8"],
+                alternative = "greater", exact = FALSE)$p.value
+  )
+)
+sensibilidad$decision_original   <- ifelse(sensibilidad$p_original < alfa, "Rechazar H0", "No rechazar H0")
+sensibilidad$decision_recortado <- ifelse(sensibilidad$p_recortado < alfa, "Rechazar H0", "No rechazar H0")
+knitr::kable(sensibilidad, digits = 4, caption = "¿Cambian las decisiones al recortar los atípicos?")
+```
+
+## Variables de control: género y edad (H4 y H5)
+
+```{r}
+tiene_demo <- all(c("gndr", "agea") %in% names(analisis))
+if (!tiene_demo) cat("El CSV no incluye gndr ni agea: esta sección se omite.\n")
+```
+
+```{r, eval = tiene_demo}
+# Códigos ESS: gndr 1 = hombre, 2 = mujer, 9 = sin respuesta; agea 999 = sin respuesta
+demo <- subset(analisis, gndr %in% 1:2 & agea < 999)
+demo$genero <- factor(demo$gndr, levels = 1:2, labels = c("Hombre", "Mujer"))
+
+# H4: Mann-Whitney por género (bilateral)
+tapply(demo$netustm, demo$genero, median)
+prueba_genero <- wilcox.test(netustm ~ genero, data = demo, exact = FALSE)
+prueba_genero
+boxplot(netustm ~ genero, data = demo, outline = FALSE, col = "grey90",
+        ylab = "Minutos en un día típico", main = "Tiempo de uso por género")
+
+# H5: correlación de Spearman entre edad y minutos (unilateral: a más edad, menos uso)
+prueba_edad <- cor.test(demo$agea, demo$netustm, method = "spearman",
+                        alternative = "less", exact = FALSE)
+prueba_edad
+plot(demo$agea, demo$netustm, pch = 20, cex = 0.4, col = "grey50",
+     xlab = "Edad", ylab = "Minutos en un día típico", main = "Edad y tiempo de uso")
+```
+
+Se usan pruebas no paramétricas por la misma razón que en H1: los minutos no siguen una distribución normal.
+
+## Resumen de decisiones (α = 0,05)
+
+```{r}
+resumen_contrastes <- data.frame(
+  hipotesis = c("H1 (no paramétrica)", "H1 (paramétrica)", "H2", "H3"),
+  prueba = c("Kruskal-Wallis", "ANOVA de Welch",
+             "U de Mann-Whitney unilateral", "Chi-cuadrado de independencia"),
+  p_valor = c(prueba_kw$p.value, prueba_welch$p.value,
+              prueba_mw$p.value, prueba_chi$p.value),
+  efecto = c(sprintf("epsilon² = %.3f", epsilon2),
+             sprintf("eta² = %.3f", eta2),
+             sprintf("r = %.3f", r_mw),
+             sprintf("V de Cramér = %.3f", v_cramer))
+)
+resumen_contrastes$decision <- ifelse(resumen_contrastes$p_valor < alfa, "Rechazar H0", "No rechazar H0")
+knitr::kable(resumen_contrastes, digits = 4)
+```
+
+# Conclusiones
+
+**H1 (OE1).** Se rechaza $H_0$: el tiempo diario de uso no se distribuye igual en las cuatro rondas. Llegan a esa conclusión Kruskal-Wallis ($p < 0{,}001$, $\varepsilon^2 \approx 0{,}054$) y la ANOVA de Welch ($F = 93{,}4$, $p < 0{,}001$). El efecto es **pequeño**: la ronda explica en torno al 5 % de la variabilidad. Las comparaciones por pares (Wilcoxon con ajuste de Holm) indican que todas las rondas difieren entre sí; la diferencia más pequeña es entre la 8 y la 9 ($p \approx 0{,}005$). La ronda 10 tiene el máximo (media ponderada ≈ 325 min) y en la 11 baja a ≈ 282 min, aunque la mediana se mantiene en 240.
+
+**H2 (OE2).** Se rechaza $H_0$: en la ronda 11 se declara más tiempo que en la 8. La mediana pasa de 120 a 240 minutos y el efecto es pequeño ($r \approx 0{,}17$).
+
+**H3 (OE3).** Se rechaza la independencia ($\chi^2(3) = 189{,}8$, $p < 0{,}001$, V de Cramér ≈ 0,16). Las rondas 8 y 9 tienen menos respuestas válidas de las esperadas y las rondas 10 y 11, más. Esto encaja con que la pregunta solo se hace a usuarios frecuentes: es probable que el filtro deje fuera a menos personas a medida que se extiende el uso diario de internet.
+
+**Robustez.** Las decisiones no cambian al recortar los valores atípicos.
+
+El objetivo general queda respondido: entre la ronda 8 y la 11, los usuarios frecuentes españoles han pasado más tiempo diario en internet, con un pico en la ronda 10. La ESS recoge muestras transversales distintas en cada ronda, no un seguimiento de las mismas personas, así que no se puede atribuir causalidad.
+
+# Limitaciones
+
+- **Variables no observadas:** el extracto no incluye edad, género, estudios ni situación laboral. Parte de las diferencias entre rondas puede deberse a cambios en la composición de la muestra.
+- **Filtro de la pregunta:** **netustm** solo se pregunta a quienes usan internet la mayoría de los días o todos. Además, ese grupo cambia de tamaño entre rondas (H3), así que las rondas no comparan exactamente la misma población.
+- **Contexto de la ronda 10:** el trabajo de campo pudo coincidir con el periodo de la COVID-19 (comprobar las fechas de campo en España). El pico puede reflejar una situación excepcional y no una tendencia.
+- **Equivalencia de medida:** el tiempo es autodeclarado y redondeado (muchos valores en múltiplos de 30 y 60 min). Si se añaden países, habría que comprobar que la pregunta mide lo mismo en todos ellos.
+- **Ponderación:** las medias descriptivas usan `anweight`, pero los contrastes no tienen en cuenta el diseño muestral (la ronda 8 ni siquiera trae `psu` ni `stratum`).
+- **Tamaño muestral grande:** con casi 6.000 casos, efectos pequeños salen significativos. Por eso se informan siempre los tamaños de efecto.
+
+# Recomendaciones prácticas
+
+- Para políticas de alfabetización y bienestar digital, el dato más útil es la **mediana de 4 horas diarias** entre los usuarios frecuentes desde la ronda 10. Reflejan mejor el uso típico que la media, que inflan los usuarios intensivos.
+- Repetir el análisis con la ronda 12 cuando se publique, para comprobar si el descenso posterior al pico de la ronda 10 se confirma o es una fluctuación.
+- Añadir edad, género y nivel de estudios para saber qué grupos explican el aumento y orientar las intervenciones (por ejemplo, a jóvenes o a personas mayores).
+
+# Anexo: gráficos de la presentación
+
+Este bloque guarda en la carpeta `figuras/` los cinco gráficos que se usan en las diapositivas, con el mismo estilo. No hace falta ejecutarlo para el informe.
+
+```{r graficos-presentacion}
+dir.create("figuras", showWarnings = FALSE)
+azul <- "#2F5D8C"; gris <- "#9AA5B1"; rojo <- "#C0392B"
+nombres_ronda <- c("Ronda 8", "Ronda 9", "Ronda 10", "Ronda 11")
+estilo <- function() par(mar = c(4.5, 5, 1.5, 1), cex.axis = 1.3, cex.lab = 1.4, las = 1, bty = "n")
+
+# 1. Diagrama de cajas por ronda
+png("figuras/boxplot.png", 1600, 1000, res = 150); estilo()
+boxplot(netustm ~ ronda, analisis, outline = FALSE, col = "#DCE6F0", border = azul, lwd = 1.5,
+        xlab = "Ronda ESS", ylab = "Minutos al día", names = nombres_ronda)
+dev.off()
+
+# 2. Histogramas por ronda (línea roja = mediana)
+png("figuras/histogramas.png", 1600, 1000, res = 150)
+par(mfrow = c(2, 2), mar = c(4, 4.5, 2.5, 1), las = 1, bty = "n")
+for (r in levels(analisis$ronda)) {
+  x <- analisis$netustm[analisis$ronda == r]
+  hist(x, breaks = seq(0, 1440, 40), col = "#DCE6F0", border = "white",
+       main = paste("Ronda", r), xlab = "Minutos al día", ylab = "Frecuencia")
+  abline(v = median(x), col = rojo, lwd = 2.5)
+}
+dev.off()
+
+# 3. Gráficos Q-Q normales por ronda
+png("figuras/qq.png", 1600, 1000, res = 150)
+par(mfrow = c(2, 2), mar = c(4, 4.5, 2.5, 1), las = 1, bty = "n")
+for (r in levels(analisis$ronda)) {
+  x <- analisis$netustm[analisis$ronda == r]
+  qqnorm(x, main = paste("Q-Q normal — ronda", r), pch = 20, cex = 0.5, col = azul,
+         xlab = "Cuantiles teóricos", ylab = "Cuantiles observados")
+  qqline(x, col = rojo, lwd = 2.5)
+}
+dev.off()
+
+# 4. Evolución de la media ponderada y la mediana
+png("figuras/evolucion.png", 1600, 1000, res = 150); estilo()
+plot(8:11, resumen$media_ponderada_min, type = "b", pch = 19, lwd = 3, col = azul, cex = 1.6,
+     ylim = c(0, 360), xaxt = "n", xlab = "Ronda ESS", ylab = "Minutos al día")
+lines(8:11, resumen$mediana, type = "b", pch = 17, lwd = 3, col = gris, cex = 1.6)
+axis(1, 8:11, nombres_ronda)
+text(8:11, resumen$media_ponderada_min, round(resumen$media_ponderada_min), pos = 3, col = azul, cex = 1.3, font = 2)
+text(8:11, resumen$mediana, resumen$mediana, pos = 1, col = "#555555", cex = 1.3)
+legend("bottomright", c("Media ponderada", "Mediana"), col = c(azul, gris), pch = c(19, 17), lwd = 3, bty = "n", cex = 1.3)
+dev.off()
+
+# 5. Porcentaje de respuestas válidas por ronda
+porc_validas <- prop.table(tabla_validez, 1)[, "Válida"] * 100
+png("figuras/validas.png", 1600, 1000, res = 150); estilo()
+b <- barplot(porc_validas, col = azul, border = NA, ylim = c(0, 100),
+             names.arg = paste0("R", 8:11), xlab = "Ronda ESS", ylab = "% respuestas válidas")
+text(b, porc_validas, sprintf("%.1f %%", porc_validas), pos = 3, cex = 1.4, font = 2)
+dev.off()
+```
+
