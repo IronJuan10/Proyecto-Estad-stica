@@ -19,13 +19,16 @@ knitr::opts_chunk$set(
   fig.align = "center"
 )
 
-# Paquetes: se instalan solo si faltan
-paquetes <- c("nortest")
-faltan_paq <- paquetes[!vapply(paquetes, requireNamespace, logical(1), quietly = TRUE)]
-if (length(faltan_paq) > 0) install.packages(faltan_paq)
+# Paquetes necesarios. Se instalan una sola vez desde la consola, no dentro del informe:
+# install.packages(c("nortest", "fitdistrplus"))
 library(nortest)
+library(fitdistrplus)
 
 alfa <- 0.05   # nivel de significación fijado para todos los contrastes
+
+# Formato de las cifras que se citan en el texto: coma decimal y punto de miles
+num <- function(x, d = 1) format(round(x, d), nsmall = d, decimal.mark = ",", big.mark = ".")
+p_txt <- function(p) if (p < 0.001) "< 0,001" else paste("=", num(p, 3))
 ```
 
 # Pregunta y objetivos
@@ -152,6 +155,7 @@ tabla_estados
 
 ```{r}
 round(prop.table(tabla_estados, margin = 1) * 100, 1)
+pct_validas <- prop.table(tabla_estados, margin = 1)[, "Válido"] * 100
 ```
 
 # Descripción del tiempo de uso
@@ -177,9 +181,9 @@ rownames(resumen) <- NULL
 knitr::kable(resumen, digits = 1, caption = "Tiempo diario de internet por ronda, en minutos")
 ```
 
-En los datos recibidos, las medias ponderadas preliminares son aproximadamente 218,0 minutos en la ronda 8, 228,7 en la 9, 325,5 en la 10 y 282,4 en la 11. Las medianas son 120, 180, 240 y 240 minutos. La ronda 10 presenta la media más alta; en la ronda 11 baja, aunque la mediana se mantiene en 240 minutos.
+Las medias ponderadas son `r num(resumen$media_ponderada_min[1])` minutos en la ronda 8, `r num(resumen$media_ponderada_min[2])` en la 9, `r num(resumen$media_ponderada_min[3])` en la 10 y `r num(resumen$media_ponderada_min[4])` en la 11. Las medianas son `r resumen$mediana[1]`, `r resumen$mediana[2]`, `r resumen$mediana[3]` y `r resumen$mediana[4]` minutos. La ronda 10 presenta la media más alta; en la ronda 11 baja, aunque la mediana se mantiene en `r resumen$mediana[4]` minutos.
 
-Las respuestas válidas representan aproximadamente el 66,2 % de los registros de la ronda 8, el 71,7 % de la 9, el 82,5 % de la 10 y el 80,5 % de la 11. Estas proporciones describen la disponibilidad de una respuesta válida a **netustm**, no la frecuencia de uso de internet de toda la muestra.
+Las respuestas válidas representan el `r num(pct_validas[1])` % de los registros de la ronda 8, el `r num(pct_validas[2])` % de la 9, el `r num(pct_validas[3])` % de la 10 y el `r num(pct_validas[4])` % de la 11. Estas proporciones describen la disponibilidad de una respuesta válida a **netustm**, no la frecuencia de uso de internet de toda la muestra.
 
 # Gráficos y valores extremos
 
@@ -235,6 +239,53 @@ par(mfrow = c(1, 1))
 
 Los histogramas muestran una asimetría positiva clara, y los gráficos Q-Q se separan de la recta en la cola derecha en las cuatro rondas.
 
+## Ajuste de distribuciones teóricas
+
+Como en clase, se estudia a qué distribución teórica se parece más el tiempo de uso con la librería `fitdistrplus`. Se juntan las cuatro rondas y se trabaja en horas (minutos / 60) para que los algoritmos de ajuste sean más estables. Los `r sum(analisis$netustm == 0)` casos con 0 minutos se excluyen solo en este apartado, porque la lognormal, la gamma y la Weibull no admiten el valor 0.
+
+```{r}
+horas <- analisis$netustm[analisis$netustm > 0] / 60
+
+set.seed(123)   # para que los valores bootstrap salgan siempre iguales
+cullen_frey <- descdist(horas, boot = 500)
+cullen_frey
+```
+
+El punto observado (asimetría `r num(cullen_frey$skewness, 2)`, curtosis `r num(cullen_frey$kurtosis, 2)`) queda lejos de la normal y cerca de la línea de la gamma. Se ajustan las tres distribuciones habituales para una variable positiva y asimétrica a la derecha:
+
+```{r, fig.height = 6}
+ajuste_lnorm   <- fitdist(horas, "lnorm")
+ajuste_gamma   <- fitdist(horas, "gamma")
+ajuste_weibull <- fitdist(horas, "weibull")
+ajustes <- list(ajuste_lnorm, ajuste_gamma, ajuste_weibull)
+nombres_ajuste <- c("Lognormal", "Gamma", "Weibull")
+
+par(mfrow = c(2, 2))
+denscomp(ajustes, legendtext = nombres_ajuste)
+qqcomp(ajustes, legendtext = nombres_ajuste)
+cdfcomp(ajustes, legendtext = nombres_ajuste)
+ppcomp(ajustes, legendtext = nombres_ajuste)
+par(mfrow = c(1, 1))
+
+bondad <- gofstat(ajustes, fitnames = nombres_ajuste)
+knitr::kable(
+  data.frame(AIC = bondad$aic, BIC = bondad$bic, KS = bondad$ks),
+  digits = 3,
+  caption = "Bondad de ajuste de las distribuciones candidatas (menor es mejor)"
+)
+```
+
+```{r}
+ks_gamma <- ks.test(horas, "pgamma",
+                    shape = ajuste_gamma$estimate["shape"],
+                    rate = ajuste_gamma$estimate["rate"])
+ks_gamma
+```
+
+Según el AIC y el BIC, la mejor es la **`r names(which.min(bondad$aic))`**, seguida de la Weibull. El estadístico KS, que mide la mayor distancia entre la distribución observada y la teórica, prefiere en cambio la **`r names(which.min(bondad$ks))`**. Ninguna supera el test de Kolmogorov-Smirnov (para la gamma, D = `r num(ks_gamma$statistic, 3)`, p `r p_txt(ks_gamma$p.value)`). Era de esperar: con casi 6.000 casos cualquier diferencia resulta significativa, y los tiempos están muy redondeados (el `r num(mean(analisis$netustm %% 30 == 0) * 100)` % son múltiplos de 30 minutos), lo que crea muchos empates.
+
+La conclusión práctica coincide con la de los gráficos Q-Q: la variable es claramente asimétrica y las comparaciones entre rondas deben apoyarse sobre todo en pruebas no paramétricas.
+
 ## Detección de valores atípicos (vallas de Tukey)
 
 Se usa el mismo criterio que dibuja el boxplot, calculado **dentro de cada ronda**: un valor es atípico si $x > Q_3 + 1{,}5 \cdot RIC$ o $x < Q_1 - 1{,}5 \cdot RIC$.
@@ -260,6 +311,19 @@ analisis$valla_sup <- ave(analisis$netustm, analisis$ronda, FUN = function(x) {
 analisis$netustm_recortado <- pmin(analisis$netustm, analisis$valla_sup)
 ```
 
+### Valores de 20 horas o más
+
+Algunas personas declaran un uso igual o muy cercano a 24 horas al día, que solo sería posible sin dormir. Se revisan por ronda:
+
+```{r}
+rbind(
+  "20 h o más (>= 1.200 min)" = tapply(analisis$netustm >= 1200, analisis$ronda, sum),
+  "24 h (1.440 min)" = tapply(analisis$netustm == 1440, analisis$ronda, sum)
+)
+```
+
+Hay `r sum(analisis$netustm == 1440)` respuestas de 1.440 minutos y `r sum(analisis$netustm >= 1200)` de 20 horas o más. Son poco creíbles como tiempo real de uso, aunque pueden reflejar a personas que entienden la pregunta como "estar conectado todo el día". No se eliminan, pero todas superan la valla superior de su ronda (máximo `r num(max(analisis$valla_sup), 0)` minutos), así que en la versión recortada del análisis de sensibilidad quedan sustituidas por la valla.
+
 **Decisión:** los atípicos **no se eliminan**. Son tiempos posibles en usuarios intensivos, y las pruebas por rangos (Kruskal-Wallis, Mann-Whitney) apenas se ven afectadas por ellos. Para comprobarlo, en Q4 se repiten los contrastes con una versión recortada en la que los valores extremos se sustituyen por la valla superior.
 
 # Contrastes entre rondas
@@ -275,7 +339,7 @@ eta2 <- tabla_anova[1, "Sum Sq"] / sum(tabla_anova[, "Sum Sq"])
 eta2
 ```
 
-En el cálculo preliminar sin ponderar, la ANOVA detecta diferencias entre rondas, **F(3, 5857) = 96,78**, **p < 0,001**, con **eta² ≈ 0,047**. La diferencia entre rondas explica alrededor del 4,7 % de la variabilidad observada. El tamaño muestral grande también hace que diferencias pequeñas puedan dar valores p bajos.
+En el cálculo sin ponderar, la ANOVA detecta diferencias entre rondas, **F(`r tabla_anova[1, "Df"]`, `r tabla_anova[2, "Df"]`) = `r num(tabla_anova[1, "F value"], 2)`**, **p `r p_txt(tabla_anova[1, "Pr(>F)"])`**, con **eta² ≈ `r num(eta2, 3)`**. La diferencia entre rondas explica alrededor del `r num(eta2 * 100)` % de la variabilidad observada. El tamaño muestral grande también hace que diferencias pequeñas puedan dar valores p bajos.
 
 ## Comprobación de varianzas y distribución
 
@@ -293,7 +357,7 @@ plot(modelo_anova, which = 2)
 par(mfrow = c(1, 1))
 ```
 
-La prueba de Brown-Forsythe preliminar da **F(3, 5857) = 38,56**, **p < 0,001**, lo que indica varianzas distintas entre rondas. La distribución también es asimétrica. Por ello, se interpreta la ANOVA con cautela y se acompaña con Kruskal-Wallis.
+La prueba de Brown-Forsythe da **F(`r prueba_brown_forsythe[[1]][1, "Df"]`, `r prueba_brown_forsythe[[1]][2, "Df"]`) = `r num(prueba_brown_forsythe[[1]][1, "F value"], 2)`**, **p `r p_txt(prueba_brown_forsythe[[1]][1, "Pr(>F)"])`**, lo que indica varianzas distintas entre rondas. La distribución también es asimétrica. Por ello, se interpreta la ANOVA con cautela y se acompaña con Kruskal-Wallis.
 
 ## Pruebas formales de normalidad y homocedasticidad
 
@@ -335,18 +399,20 @@ prueba_kw <- kruskal.test(netustm ~ ronda, data = analisis)
 prueba_kw
 
 k <- nlevels(analisis$ronda)
-epsilon2 <- (unname(prueba_kw$statistic) - k + 1) / (nrow(analisis) - k)
-epsilon2
+# Tamaño del efecto eta² basado en H: (H - k + 1) / (n - k)
+eta2_kw <- (unname(prueba_kw$statistic) - k + 1) / (nrow(analisis) - k)
+eta2_kw
 
-pairwise.wilcox.test(
+comparaciones <- pairwise.wilcox.test(
   analisis$netustm,
   analisis$ronda,
   p.adjust.method = "holm",
   exact = FALSE
 )
+comparaciones
 ```
 
-Kruskal-Wallis también detecta diferencias globales entre rondas: **H(3) = 320,59**, **p < 0,001**, con **epsilon² ≈ 0,054**. Las comparaciones por pares con ajuste de Holm indican que todas las rondas difieren entre sí; la diferencia más pequeña es entre la 8 y la 9.
+Kruskal-Wallis también detecta diferencias globales entre rondas: **H(`r prueba_kw$parameter`) = `r num(prueba_kw$statistic, 2)`**, **p `r p_txt(prueba_kw$p.value)`**, con **η²~H~ ≈ `r num(eta2_kw, 3)`**. Las comparaciones por pares con ajuste de Holm indican que todas las rondas difieren entre sí; la diferencia más pequeña es entre la 8 y la 9 (p `r p_txt(comparaciones$p.value["9", "8"])`).
 
 ## U de Mann-Whitney unilateral: ronda 11 frente a ronda 8 (H2)
 
@@ -444,7 +510,7 @@ resumen_contrastes <- data.frame(
              "U de Mann-Whitney unilateral", "Chi-cuadrado de independencia"),
   p_valor = c(prueba_kw$p.value, prueba_welch$p.value,
               prueba_mw$p.value, prueba_chi$p.value),
-  efecto = c(sprintf("epsilon² = %.3f", epsilon2),
+  efecto = c(sprintf("eta²_H = %.3f", eta2_kw),
              sprintf("eta² = %.3f", eta2),
              sprintf("r = %.3f", r_mw),
              sprintf("V de Cramér = %.3f", v_cramer))
@@ -455,11 +521,11 @@ knitr::kable(resumen_contrastes, digits = 4)
 
 # Conclusiones
 
-**H1 (OE1).** Se rechaza $H_0$: el tiempo diario de uso no se distribuye igual en las cuatro rondas. Llegan a esa conclusión Kruskal-Wallis ($p < 0{,}001$, $\varepsilon^2 \approx 0{,}054$) y la ANOVA de Welch ($F = 93{,}4$, $p < 0{,}001$). El efecto es **pequeño**: la ronda explica en torno al 5 % de la variabilidad. Las comparaciones por pares (Wilcoxon con ajuste de Holm) indican que todas las rondas difieren entre sí; la diferencia más pequeña es entre la 8 y la 9 ($p \approx 0{,}005$). La ronda 10 tiene el máximo (media ponderada ≈ 325 min) y en la 11 baja a ≈ 282 min, aunque la mediana se mantiene en 240.
+**H1 (OE1).** Se rechaza $H_0$: el tiempo diario de uso no se distribuye igual en las cuatro rondas. Llegan a esa conclusión Kruskal-Wallis (p `r p_txt(prueba_kw$p.value)`, η²~H~ ≈ `r num(eta2_kw, 3)`) y la ANOVA de Welch (F = `r num(prueba_welch$statistic)`, p `r p_txt(prueba_welch$p.value)`). El efecto es **pequeño**: la ronda explica en torno al `r num(eta2_kw * 100, 0)` % de la variabilidad. Las comparaciones por pares (Wilcoxon con ajuste de Holm) indican que todas las rondas difieren entre sí; la diferencia más pequeña es entre la 8 y la 9 (p `r p_txt(comparaciones$p.value["9", "8"])`). La ronda 10 tiene el máximo (media ponderada ≈ `r num(resumen$media_ponderada_min[3], 0)` min) y en la 11 baja a ≈ `r num(resumen$media_ponderada_min[4], 0)` min, aunque la mediana se mantiene en `r resumen$mediana[4]`.
 
-**H2 (OE2).** Se rechaza $H_0$: en la ronda 11 se declara más tiempo que en la 8. La mediana pasa de 120 a 240 minutos y el efecto es pequeño ($r \approx 0{,}17$).
+**H2 (OE2).** Se rechaza $H_0$: en la ronda 11 se declara más tiempo que en la 8. La mediana pasa de `r median(x8)` a `r median(x11)` minutos y el efecto es pequeño (r ≈ `r num(r_mw, 2)`).
 
-**H3 (OE3).** Se rechaza la independencia ($\chi^2(3) = 189{,}8$, $p < 0{,}001$, V de Cramér ≈ 0,16). Las rondas 8 y 9 tienen menos respuestas válidas de las esperadas y las rondas 10 y 11, más. Esto encaja con que la pregunta solo se hace a usuarios frecuentes: es probable que el filtro deje fuera a menos personas a medida que se extiende el uso diario de internet.
+**H3 (OE3).** Se rechaza la independencia (χ²(`r prueba_chi$parameter`) = `r num(prueba_chi$statistic)`, p `r p_txt(prueba_chi$p.value)`, V de Cramér ≈ `r num(v_cramer, 2)`). Las rondas 8 y 9 tienen menos respuestas válidas de las esperadas y las rondas 10 y 11, más. Esto encaja con que la pregunta solo se hace a usuarios frecuentes: es probable que el filtro deje fuera a menos personas a medida que se extiende el uso diario de internet.
 
 **Robustez.** Las decisiones no cambian al recortar los valores atípicos.
 
@@ -482,9 +548,9 @@ El objetivo general queda respondido: entre la ronda 8 y la 11, los usuarios fre
 
 # Anexo: gráficos de la presentación
 
-Este bloque guarda en la carpeta `figuras/` los cinco gráficos que se usan en las diapositivas, con el mismo estilo. No hace falta ejecutarlo para el informe.
+Este bloque guarda en la carpeta `figuras/` los cinco gráficos que se usan en las diapositivas, con el mismo estilo. No se ejecuta al tejer el informe (`eval = FALSE`): para generar las imágenes, ejecuta antes los bloques anteriores y después este con su botón ▶.
 
-```{r graficos-presentacion}
+```{r graficos-presentacion, eval = FALSE}
 dir.create("figuras", showWarnings = FALSE)
 azul <- "#2F5D8C"; gris <- "#9AA5B1"; rojo <- "#C0392B"
 nombres_ronda <- c("Ronda 8", "Ronda 9", "Ronda 10", "Ronda 11")
