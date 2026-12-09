@@ -19,8 +19,10 @@ knitr::opts_chunk$set(
   fig.align = "center"
 )
 
-# Paquetes necesarios. Se instalan una sola vez desde la consola, no dentro del informe:
-# install.packages(c("nortest", "fitdistrplus"))
+# Paquetes: si falta alguno, se instala automáticamente desde CRAN
+paquetes <- c("nortest", "fitdistrplus")
+faltan_paq <- paquetes[!vapply(paquetes, requireNamespace, logical(1), quietly = TRUE)]
+if (length(faltan_paq) > 0) install.packages(faltan_paq, repos = "https://cloud.r-project.org")
 library(nortest)
 library(fitdistrplus)
 
@@ -86,6 +88,7 @@ La ESS recomienda usar **anweight** como ponderación general. En un análisis d
 
 ```{r}
 archivo <- file.path("data", "Datafile-subset.csv")
+if (!file.exists(archivo)) archivo <- "Datafile-subset.csv"   # por si el CSV está junto al Rmd
 datos <- read.csv(
   archivo,
   stringsAsFactors = FALSE,
@@ -399,9 +402,9 @@ prueba_kw <- kruskal.test(netustm ~ ronda, data = analisis)
 prueba_kw
 
 k <- nlevels(analisis$ronda)
-# Tamaño del efecto eta² basado en H: (H - k + 1) / (n - k)
-eta2_kw <- (unname(prueba_kw$statistic) - k + 1) / (nrow(analisis) - k)
-eta2_kw
+# Tamaño del efecto ε², calculado como (H - k + 1) / (n - k) (variante η²_H)
+epsilon2 <- (unname(prueba_kw$statistic) - k + 1) / (nrow(analisis) - k)
+epsilon2
 
 comparaciones <- pairwise.wilcox.test(
   analisis$netustm,
@@ -412,7 +415,7 @@ comparaciones <- pairwise.wilcox.test(
 comparaciones
 ```
 
-Kruskal-Wallis también detecta diferencias globales entre rondas: **H(`r prueba_kw$parameter`) = `r num(prueba_kw$statistic, 2)`**, **p `r p_txt(prueba_kw$p.value)`**, con **η²~H~ ≈ `r num(eta2_kw, 3)`**. Las comparaciones por pares con ajuste de Holm indican que todas las rondas difieren entre sí; la diferencia más pequeña es entre la 8 y la 9 (p `r p_txt(comparaciones$p.value["9", "8"])`).
+Kruskal-Wallis también detecta diferencias globales entre rondas: **H(`r prueba_kw$parameter`) = `r num(prueba_kw$statistic, 2)`**, **p `r p_txt(prueba_kw$p.value)`**, con **ε² ≈ `r num(epsilon2, 3)`**. Las comparaciones por pares con ajuste de Holm indican que todas las rondas difieren entre sí; la diferencia más pequeña es entre la 8 y la 9 (p `r p_txt(comparaciones$p.value["9", "8"])`).
 
 ## U de Mann-Whitney unilateral: ronda 11 frente a ronda 8 (H2)
 
@@ -510,7 +513,7 @@ resumen_contrastes <- data.frame(
              "U de Mann-Whitney unilateral", "Chi-cuadrado de independencia"),
   p_valor = c(prueba_kw$p.value, prueba_welch$p.value,
               prueba_mw$p.value, prueba_chi$p.value),
-  efecto = c(sprintf("eta²_H = %.3f", eta2_kw),
+  efecto = c(sprintf("epsilon² = %.3f", epsilon2),
              sprintf("eta² = %.3f", eta2),
              sprintf("r = %.3f", r_mw),
              sprintf("V de Cramér = %.3f", v_cramer))
@@ -521,7 +524,7 @@ knitr::kable(resumen_contrastes, digits = 4)
 
 # Conclusiones
 
-**H1 (OE1).** Se rechaza $H_0$: el tiempo diario de uso no se distribuye igual en las cuatro rondas. Llegan a esa conclusión Kruskal-Wallis (p `r p_txt(prueba_kw$p.value)`, η²~H~ ≈ `r num(eta2_kw, 3)`) y la ANOVA de Welch (F = `r num(prueba_welch$statistic)`, p `r p_txt(prueba_welch$p.value)`). El efecto es **pequeño**: la ronda explica en torno al `r num(eta2_kw * 100, 0)` % de la variabilidad. Las comparaciones por pares (Wilcoxon con ajuste de Holm) indican que todas las rondas difieren entre sí; la diferencia más pequeña es entre la 8 y la 9 (p `r p_txt(comparaciones$p.value["9", "8"])`). La ronda 10 tiene el máximo (media ponderada ≈ `r num(resumen$media_ponderada_min[3], 0)` min) y en la 11 baja a ≈ `r num(resumen$media_ponderada_min[4], 0)` min, aunque la mediana se mantiene en `r resumen$mediana[4]`.
+**H1 (OE1).** Se rechaza $H_0$: el tiempo diario de uso no se distribuye igual en las cuatro rondas. Llegan a esa conclusión Kruskal-Wallis (p `r p_txt(prueba_kw$p.value)`, ε² ≈ `r num(epsilon2, 3)`) y la ANOVA de Welch (F = `r num(prueba_welch$statistic)`, p `r p_txt(prueba_welch$p.value)`). El efecto es **pequeño**: la ronda explica en torno al `r num(epsilon2 * 100, 0)` % de la variabilidad. Las comparaciones por pares (Wilcoxon con ajuste de Holm) indican que todas las rondas difieren entre sí; la diferencia más pequeña es entre la 8 y la 9 (p `r p_txt(comparaciones$p.value["9", "8"])`). La ronda 10 tiene el máximo (media ponderada ≈ `r num(resumen$media_ponderada_min[3], 0)` min) y en la 11 baja a ≈ `r num(resumen$media_ponderada_min[4], 0)` min, aunque la mediana se mantiene en `r resumen$mediana[4]`.
 
 **H2 (OE2).** Se rechaza $H_0$: en la ronda 11 se declara más tiempo que en la 8. La mediana pasa de `r median(x8)` a `r median(x11)` minutos y el efecto es pequeño (r ≈ `r num(r_mw, 2)`).
 

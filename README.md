@@ -33,13 +33,9 @@ Son resultados exploratorios. Las rondas son muestras transversales y no permite
 
 ## Cómo abrir el análisis
 
-Los archivos de datos ya están en la carpeta **data/**. La primera vez, instala los paquetes que usa el análisis desde la consola de R:
+Los archivos de datos ya están en la carpeta **data/**. Abre **analisis_ess_internet.Rmd** en RStudio desde la carpeta raíz del proyecto y pulsa **Knit** para generar el informe HTML. El CSV también puede estar en la misma carpeta que el Rmd.
 
-```r
-install.packages(c("nortest", "fitdistrplus"))
-```
-
-Después abre **analisis_ess_internet.Rmd** en RStudio desde la carpeta raíz del proyecto y pulsa **Knit** para generar el informe HTML.
+El análisis usa los paquetes `nortest` y `fitdistrplus`. Si falta alguno, el propio informe lo instala desde CRAN la primera vez.
 
 ## Datos ESS y atribución
 
