@@ -30,7 +30,15 @@ alfa <- 0.05   # nivel de significación fijado para todos los contrastes
 
 # Formato de las cifras que se citan en el texto: coma decimal y punto de miles
 num <- function(x, d = 1) format(round(x, d), nsmall = d, decimal.mark = ",", big.mark = ".")
-p_txt <- function(p) if (p < 0.001) "< 0,001" else paste("=", num(p, 3))
+# p-valor exacto en el texto: en notación científica cuando es muy pequeño (p. ej. 3,5·10^−69^)
+p_txt <- function(p) {
+  if (p >= 0.001) return(paste("=", num(p, 3)))
+  e <- floor(log10(p)); m <- p / 10^e
+  if (round(m, 1) >= 10) { m <- m / 10; e <- e + 1 }
+  paste0("= ", num(m, 1), "·10^−", abs(e), "^")
+}
+# p-valor exacto en las tablas
+p_tab <- function(p) format(p, digits = 2, scientific = TRUE)
 ```
 
 # Pregunta y objetivos
@@ -53,24 +61,27 @@ p_txt <- function(p) if (p < 0.001) "< 0,001" else paste("=", num(p, 3))
 | `ronda` (8, 9, 10, 11) | Independiente (factor) | Ordinal, tratada como nominal |
 | `valida` (sí/no) | Dependiente en OE3 | Nominal dicotómica |
 | `anweight` | Ponderación | Continua |
-| `gndr` (hombre/mujer) | Control / independiente en H4 | Nominal dicotómica |
-| `agea` (años) | Control / independiente en H5 | Continua (razón) |
+| `gndr` (hombre/mujer) | Control (prevista, H4) | Nominal dicotómica |
+| `agea` (años) | Control (prevista, H5) | Continua (razón) |
 
 *Las variables `gndr` y `agea` solo se analizan si el CSV las incluye: hay que volver a descargar el extracto de la ESS añadiéndolas.*
 
 Nivel de significación: $\alpha = 0{,}05$.
 
-**H1 (OE1), bilateral.** Parámetro: medianas por ronda (y medias en la versión paramétrica).
-$$H_0: Me_8 = Me_9 = Me_{10} = Me_{11} \qquad H_1: \exists\, i \neq j \;:\; Me_i \neq Me_j$$
+**H1 (OE1), bilateral.** Prueba principal: Kruskal-Wallis. Parámetro: la distribución del tiempo de uso en cada ronda, $F_r$.
+$$H_0: F_8 = F_9 = F_{10} = F_{11} \qquad H_1: \text{al menos una distribución difiere}$$
+Versión paramétrica de apoyo (ANOVA de Welch), sobre las medias:
 $$H_0: \mu_8 = \mu_9 = \mu_{10} = \mu_{11} \qquad H_1: \exists\, i \neq j \;:\; \mu_i \neq \mu_j$$
 
-**H2 (OE2), unilateral derecha.** Parámetro: desplazamiento de localización entre dos rondas.
-$$H_0: Me_{11} \leq Me_8 \qquad H_1: Me_{11} > Me_8$$
+**H2 (OE2), unilateral derecha.** Prueba: U de Mann-Whitney. Parámetro: $\theta_{11,8} = P(X_{11} > X_8) + \tfrac{1}{2} P(X_{11} = X_8)$, la probabilidad de que un valor de la ronda 11 supere a uno de la ronda 8.
+$$H_0: \theta_{11,8} = 0{,}5 \qquad H_1: \theta_{11,8} > 0{,}5$$
 
-**H3 (OE3), independencia.** Parámetro: proporción de respuestas válidas por ronda.
+**H3 (OE3), independencia.** Prueba: $\chi^2$. Parámetro: la proporción de respuestas válidas por ronda.
 $$H_0: p_8 = p_9 = p_{10} = p_{11} \;(\text{ronda} \perp \text{validez}) \qquad H_1: \exists\, i \neq j \;:\; p_i \neq p_j$$
 
-**H4 (control por género), bilateral.** Parámetro: medianas de hombres y mujeres.
+**Hipótesis de control (previstas).** Con el sexo y la edad se contrastarían H4 y H5. El extracto no incluye `gndr` ni `agea`, así que no se pueden contrastar (ver el apartado de variables de control).
+
+**H4 (control por sexo), bilateral.** Parámetro: medianas de hombres y mujeres.
 $$H_0: Me_{H} = Me_{M} \qquad H_1: Me_{H} \neq Me_{M}$$
 
 **H5 (control por edad), unilateral izquierda.** Parámetro: correlación de Spearman entre edad y minutos.
@@ -364,7 +375,7 @@ La prueba de Brown-Forsythe da **F(`r prueba_brown_forsythe[[1]][1, "Df"]`, `r p
 
 ## Pruebas formales de normalidad y homocedasticidad
 
-Con más de 5.000 casos no se puede usar `shapiro.test` (admite como máximo 5.000). Se usa la prueba de **Lilliefors** (Kolmogorov-Smirnov para normalidad) en cada ronda, junto con los gráficos Q-Q.
+Shapiro-Wilk (`shapiro.test`) admite como máximo 5.000 casos; cada ronda tiene menos, así que también podría aplicarse por ronda. Se usa la prueba de **Lilliefors** (Kolmogorov-Smirnov para normalidad), que no tiene ese límite, en cada ronda y junto con los gráficos Q-Q.
 
 $$H_0: X \sim N(\mu, \sigma^2) \qquad H_1: X \not\sim N(\mu, \sigma^2)$$
 
@@ -375,6 +386,7 @@ normalidad <- do.call(rbind, lapply(levels(analisis$ronda), function(r) {
              asimetria = mean((x - mean(x))^3) / sd(x)^3,
              p_lilliefors = lillie.test(x)$p.value)
 }))
+normalidad$p_lilliefors <- p_tab(normalidad$p_lilliefors)   # p-valores exactos
 knitr::kable(normalidad, digits = 4, caption = "Prueba de normalidad de Lilliefors por ronda")
 ```
 
@@ -413,6 +425,7 @@ comparaciones <- pairwise.wilcox.test(
   exact = FALSE
 )
 comparaciones
+signif(comparaciones$p.value, 3)   # p-valores ajustados exactos
 ```
 
 Kruskal-Wallis también detecta diferencias globales entre rondas: **H(`r prueba_kw$parameter`) = `r num(prueba_kw$statistic, 2)`**, **p `r p_txt(prueba_kw$p.value)`**, con **ε² ≈ `r num(epsilon2, 3)`**. Las comparaciones por pares con ajuste de Holm indican que todas las rondas difieren entre sí; la diferencia más pequeña es entre la 8 y la 9 (p `r p_txt(comparaciones$p.value["9", "8"])`).
@@ -472,6 +485,8 @@ sensibilidad <- data.frame(
 )
 sensibilidad$decision_original   <- ifelse(sensibilidad$p_original < alfa, "Rechazar H0", "No rechazar H0")
 sensibilidad$decision_recortado <- ifelse(sensibilidad$p_recortado < alfa, "Rechazar H0", "No rechazar H0")
+sensibilidad$p_original  <- p_tab(sensibilidad$p_original)
+sensibilidad$p_recortado <- p_tab(sensibilidad$p_recortado)
 knitr::kable(sensibilidad, digits = 4, caption = "¿Cambian las decisiones al recortar los atípicos?")
 ```
 
@@ -504,6 +519,96 @@ plot(demo$agea, demo$netustm, pch = 20, cex = 0.4, col = "grey50",
 
 Se usan pruebas no paramétricas por la misma razón que en H1: los minutos no siguen una distribución normal.
 
+## Intervalos de confianza al 95 %
+
+Los contrastes dicen si hay diferencias; los intervalos de confianza dicen **cuánto** y con qué precisión. Se calculan así:
+
+- **Media ponderada** de cada ronda (con `anweight`): IC por linealización del error típico de la media ponderada.
+- **Mediana** de cada ronda: IC exacto a partir de los estadísticos de orden (método binomial).
+- **Porcentaje de respuestas válidas**: IC exacto de Clopper-Pearson (`binom.test`) y diferencia entre R11 y R8 con `prop.test`.
+- **H2**: desplazamiento de Hodges-Lehmann entre R11 y R8, con su IC (`wilcox.test(conf.int = TRUE)`).
+- **Tamaños del efecto** (ε², r y V de Cramér): IC bootstrap percentil con 1.000 réplicas, remuestreando dentro de cada ronda.
+
+```{r}
+# Media ponderada con anweight: IC por linealización
+ic_media_pond <- function(x, w) {
+  w <- w / sum(w)
+  m <- sum(w * x)
+  ee <- sqrt(sum(w^2 * (x - m)^2))
+  c(m, m - qnorm(0.975) * ee, m + qnorm(0.975) * ee)
+}
+# Mediana: IC exacto a partir de los estadísticos de orden (método binomial)
+ic_mediana <- function(x) {
+  s <- sort(x)
+  j <- qbinom(c(0.025, 0.975), length(x), 0.5)
+  c(median(x), s[j[1]], s[j[2] + 1])
+}
+ic_rondas <- do.call(rbind, lapply(levels(analisis$ronda), function(r) {
+  d <- analisis[analisis$ronda == r, ]
+  c(ronda = as.numeric(r), ic_media_pond(d$netustm, d$anweight), ic_mediana(d$netustm))
+}))
+knitr::kable(ic_rondas, digits = 1,
+             col.names = c("Ronda", "Media ponderada", "IC inf.", "IC sup.", "Mediana", "IC inf.", "IC sup."),
+             caption = "Media ponderada y mediana por ronda, en minutos, con IC al 95 %")
+```
+
+```{r}
+# Porcentaje de respuestas válidas por ronda (Clopper-Pearson)
+ic_validas <- do.call(rbind, lapply(rownames(tabla_validez), function(r) {
+  b <- binom.test(tabla_validez[r, "Válida"], sum(tabla_validez[r, ]))
+  c(ronda = as.numeric(r), 100 * c(unname(b$estimate), b$conf.int))
+}))
+knitr::kable(ic_validas, digits = 1, col.names = c("Ronda", "% válidas", "IC inf.", "IC sup."),
+             caption = "Porcentaje de respuestas válidas con IC al 95 %")
+
+# Diferencia de porcentajes entre la ronda 11 y la 8
+dif_validas <- prop.test(tabla_validez[c("11", "8"), "Válida"], rowSums(tabla_validez[c("11", "8"), ]))
+dif_validas
+
+# H2: desplazamiento de Hodges-Lehmann entre R11 y R8, con su IC al 95 %
+desplazamiento <- wilcox.test(x11, x8, exact = FALSE, conf.int = TRUE)
+c(desplazamiento = unname(desplazamiento$estimate), ic_inf = desplazamiento$conf.int[1], ic_sup = desplazamiento$conf.int[2])
+```
+
+```{r}
+# Remuestrea las filas dentro de cada grupo (bootstrap estratificado)
+remuestrear <- function(grupos) {
+  unlist(lapply(split(seq_along(grupos), grupos), function(i) sample(i, replace = TRUE)))
+}
+B <- 1000   # réplicas bootstrap
+
+set.seed(123)   # para que los intervalos salgan siempre iguales
+boot_eps <- replicate(B, {
+  i <- remuestrear(analisis$ronda)
+  H <- unname(kruskal.test(analisis$netustm[i], analisis$ronda[i])$statistic)
+  (H - k + 1) / (nrow(analisis) - k)
+})
+boot_v <- replicate(B, {
+  i <- remuestrear(datos_las_rondas$essround)
+  t2 <- table(datos_las_rondas$essround[i], datos_las_rondas$valida[i])
+  sqrt(unname(chisq.test(t2)$statistic) / (sum(t2) * (min(dim(t2)) - 1)))
+})
+set.seed(123)
+boot_r <- replicate(B, {
+  m11 <- sample(x11, replace = TRUE)
+  m8 <- sample(x8, replace = TRUE)
+  p <- wilcox.test(m11, m8, alternative = "greater", exact = FALSE)$p.value
+  qnorm(p, lower.tail = FALSE) / sqrt(length(m8) + length(m11))
+})
+
+ic_efectos <- data.frame(
+  efecto = c("ε² (Kruskal-Wallis)", "r (Mann-Whitney)", "V de Cramér (χ²)"),
+  estimacion = c(epsilon2, r_mw, v_cramer),
+  inf = c(quantile(boot_eps, 0.025), quantile(boot_r, 0.025), quantile(boot_v, 0.025)),
+  sup = c(quantile(boot_eps, 0.975), quantile(boot_r, 0.975), quantile(boot_v, 0.975))
+)
+knitr::kable(ic_efectos, digits = 3, row.names = FALSE,
+             col.names = c("Tamaño del efecto", "Estimación", "IC inf.", "IC sup."),
+             caption = "Tamaños del efecto con IC al 95 % (bootstrap percentil, 1.000 réplicas)")
+```
+
+Las medias ponderadas tienen un margen de unos ±`r num(mean(ic_rondas[, 4] - ic_rondas[, 2]), 0)` minutos, y los intervalos de las rondas 10 y 8 no se solapan. En H2, la ronda 11 se desplaza `r num(desplazamiento$estimate, 0)` minutos respecto a la 8 (IC 95 % `r num(desplazamiento$conf.int[1], 0)`–`r num(desplazamiento$conf.int[2], 0)`). La proporción de respuestas válidas sube `r num(100 * (dif_validas$estimate[1] - dif_validas$estimate[2]))` puntos entre R8 y R11 (IC 95 % `r num(100 * dif_validas$conf.int[1])`–`r num(100 * dif_validas$conf.int[2])`). Ningún intervalo de los tamaños del efecto incluye el 0, pero todos quedan en la zona de efecto pequeño.
+
 ## Resumen de decisiones (α = 0,05)
 
 ```{r}
@@ -516,19 +621,25 @@ resumen_contrastes <- data.frame(
   efecto = c(sprintf("epsilon² = %.3f", epsilon2),
              sprintf("eta² = %.3f", eta2),
              sprintf("r = %.3f", r_mw),
-             sprintf("V de Cramér = %.3f", v_cramer))
+             sprintf("V de Cramér = %.3f", v_cramer)),
+  ic_95 = c(sprintf("[%.3f; %.3f]", ic_efectos$inf[1], ic_efectos$sup[1]),
+            "—",
+            sprintf("[%.3f; %.3f]", ic_efectos$inf[2], ic_efectos$sup[2]),
+            sprintf("[%.3f; %.3f]", ic_efectos$inf[3], ic_efectos$sup[3]))
 )
 resumen_contrastes$decision <- ifelse(resumen_contrastes$p_valor < alfa, "Rechazar H0", "No rechazar H0")
-knitr::kable(resumen_contrastes, digits = 4)
+resumen_contrastes$p_valor <- p_tab(resumen_contrastes$p_valor)   # p-valores exactos
+knitr::kable(resumen_contrastes, digits = 4,
+             col.names = c("Hipótesis", "Prueba", "p-valor", "Efecto", "IC 95 % del efecto", "Decisión"))
 ```
 
 # Conclusiones
 
-**H1 (OE1).** Se rechaza $H_0$: el tiempo diario de uso no se distribuye igual en las cuatro rondas. Llegan a esa conclusión Kruskal-Wallis (p `r p_txt(prueba_kw$p.value)`, ε² ≈ `r num(epsilon2, 3)`) y la ANOVA de Welch (F = `r num(prueba_welch$statistic)`, p `r p_txt(prueba_welch$p.value)`). El efecto es **pequeño**: la ronda explica en torno al `r num(epsilon2 * 100, 0)` % de la variabilidad. Las comparaciones por pares (Wilcoxon con ajuste de Holm) indican que todas las rondas difieren entre sí; la diferencia más pequeña es entre la 8 y la 9 (p `r p_txt(comparaciones$p.value["9", "8"])`). La ronda 10 tiene el máximo (media ponderada ≈ `r num(resumen$media_ponderada_min[3], 0)` min) y en la 11 baja a ≈ `r num(resumen$media_ponderada_min[4], 0)` min, aunque la mediana se mantiene en `r resumen$mediana[4]`.
+**H1 (OE1).** Se rechaza $H_0$: el tiempo diario de uso no se distribuye igual en las cuatro rondas. Llegan a esa conclusión Kruskal-Wallis (p `r p_txt(prueba_kw$p.value)`, ε² ≈ `r num(epsilon2, 3)`, IC 95 % `r num(ic_efectos$inf[1], 3)`–`r num(ic_efectos$sup[1], 3)`) y la ANOVA de Welch (F = `r num(prueba_welch$statistic)`, p `r p_txt(prueba_welch$p.value)`). El efecto es **pequeño**: la ronda explica en torno al `r num(epsilon2 * 100, 0)` % de la variabilidad. Las comparaciones por pares (Wilcoxon con ajuste de Holm) indican que todas las rondas difieren entre sí; la diferencia más pequeña es entre la 8 y la 9 (p `r p_txt(comparaciones$p.value["9", "8"])`). La ronda 10 tiene el máximo (media ponderada ≈ `r num(resumen$media_ponderada_min[3], 0)` min) y en la 11 baja a ≈ `r num(resumen$media_ponderada_min[4], 0)` min, aunque la mediana se mantiene en `r resumen$mediana[4]`.
 
-**H2 (OE2).** Se rechaza $H_0$: en la ronda 11 se declara más tiempo que en la 8. La mediana pasa de `r median(x8)` a `r median(x11)` minutos y el efecto es pequeño (r ≈ `r num(r_mw, 2)`).
+**H2 (OE2).** Se rechaza $H_0$: en la ronda 11 se declara más tiempo que en la 8. La mediana pasa de `r median(x8)` a `r median(x11)` minutos; el desplazamiento estimado entre las dos rondas (Hodges-Lehmann) es de `r num(desplazamiento$estimate, 0)` minutos (IC 95 % `r num(desplazamiento$conf.int[1], 0)`–`r num(desplazamiento$conf.int[2], 0)`) y el efecto es pequeño (r ≈ `r num(r_mw, 2)`, IC 95 % `r num(ic_efectos$inf[2], 2)`–`r num(ic_efectos$sup[2], 2)`).
 
-**H3 (OE3).** Se rechaza la independencia (χ²(`r prueba_chi$parameter`) = `r num(prueba_chi$statistic)`, p `r p_txt(prueba_chi$p.value)`, V de Cramér ≈ `r num(v_cramer, 2)`). Las rondas 8 y 9 tienen menos respuestas válidas de las esperadas y las rondas 10 y 11, más. Esto encaja con que la pregunta solo se hace a usuarios frecuentes: es probable que el filtro deje fuera a menos personas a medida que se extiende el uso diario de internet.
+**H3 (OE3).** Se rechaza la independencia (χ²(`r prueba_chi$parameter`) = `r num(prueba_chi$statistic)`, p `r p_txt(prueba_chi$p.value)`, V de Cramér ≈ `r num(v_cramer, 2)`, IC 95 % `r num(ic_efectos$inf[3], 2)`–`r num(ic_efectos$sup[3], 2)`). El porcentaje de respuestas válidas sube `r num(100 * (dif_validas$estimate[1] - dif_validas$estimate[2]))` puntos entre R8 y R11 (IC 95 % `r num(100 * dif_validas$conf.int[1])`–`r num(100 * dif_validas$conf.int[2])`). Las rondas 8 y 9 tienen menos respuestas válidas de las esperadas y las rondas 10 y 11, más. Esto encaja con que la pregunta solo se hace a usuarios frecuentes: es probable que el filtro deje fuera a menos personas a medida que se extiende el uso diario de internet.
 
 **Robustez.** Las decisiones no cambian al recortar los valores atípicos.
 
