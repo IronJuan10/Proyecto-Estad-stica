@@ -1,39 +1,53 @@
 # Uso diario de internet en España (ESS)
 
-Primera versión del proyecto de análisis de datos para Estadística II. La pregunta de trabajo provisional es:
+Proyecto grupal de análisis de datos de Estadística II (Universidad Francisco de Vitoria, diciembre de 2026). La pregunta de trabajo es:
 
 > ¿Cómo varía el tiempo diario dedicado a internet entre las rondas 8 y 11 de la Encuesta Social Europea en España?
 
+Grupo: Jaime Linares, Juan Rodríguez, Alejandro Gómez y Anuar Haddad.
+
 ## Archivos del proyecto
 
-- **analisis_ess_internet.Rmd**: preparación de datos, análisis descriptivo, gráficos y contrastes.
-- **data/Datafile-subset.csv**: extracto ESS con 21.296 respuestas de España.
+- **analisis_ess_internet.Rmd**: código reproducible. Limpieza de los microdatos, análisis exploratorio, ajuste de distribuciones, verificación de supuestos, contrastes con p-valores exactos e intervalos de confianza al 95 %, y conclusiones.
+- **data/Datafile-subset.csv**: extracto ESS con 21.296 respuestas de España (rondas 1 a 11). Es el archivo de datos que lee el código.
 - **data/Datafile-subset codebook.html**: documentación de las variables, rondas y ediciones incluidas.
+- **presentacion/Presentacion_ESS.pdf**: diapositivas de la exposición (versión final). **presentacion/Presentacion_ESS.pptx** es la versión editable, con las notas del orador.
+- **Guia del proyecto ESS internet.docx**: guía interna del grupo para preparar la defensa.
 
-## Alcance y objetivos
+## Entregas
 
-La variable sustantiva disponible es **netustm**, minutos de uso de internet en un día típico. Hay respuestas analizables en las rondas 8 a 11; en las rondas 1 a 7 aparece vacía. El CSV no contiene edad, género ni otro factor explicativo, por lo que permite comparar rondas con un factor, pero no realizar un ANOVA bifactorial.
+| Entrega | Archivos |
+|---|---|
+| Presentación (diapositivas) | `presentacion/Presentacion_ESS.pdf` |
+| Código reproducible y datos | `analisis_ess_internet.Rmd` y `data/Datafile-subset.csv` |
 
-La pregunta **netustm** se formula a personas que declaran usar internet la mayoría de los días o todos los días. Los resultados describen a quienes cumplen ese filtro y dieron una respuesta válida; no representan a toda la población encuestada.
+## Alcance, objetivos e hipótesis
 
-1. Describir el tiempo de uso diario por ronda con medias, medianas y medidas de dispersión.
-2. Comparar las rondas 8 a 11 mediante ANOVA de un factor y Kruskal-Wallis.
-3. Describir por ronda la proporción de respuestas válidas y de respuestas no válidas.
+La variable sustantiva es **netustm**, minutos de uso de internet en un día típico. Hay respuestas analizables en las rondas 8 a 11; en las rondas 1 a 7 aparece vacía. La pregunta solo se formula a quienes usan internet la mayoría de los días o todos los días, así que los resultados describen a ese grupo, no a toda la población encuestada.
 
-Los objetivos son provisionales y se pueden ajustar a lo acordado por el grupo.
+| Objetivo | Hipótesis | Prueba |
+|---|---|---|
+| OE1. ¿La distribución del tiempo de uso es igual en las cuatro rondas? | H1 (bilateral): H₀: F₈ = F₉ = F₁₀ = F₁₁ | Kruskal-Wallis (ANOVA de Welch como apoyo) |
+| OE2. ¿Se usa más tiempo internet en la ronda 11 que en la 8? | H2 (unilateral derecha): H₀: θ₁₁,₈ = 0,5 | U de Mann-Whitney |
+| OE3. ¿La proporción de respuestas válidas depende de la ronda? | H3 (independencia): H₀: p₈ = p₉ = p₁₀ = p₁₁ | χ² de independencia |
 
-## Resultados preliminares
+Nivel de significación: α = 0,05. El CSV no incluye edad ni sexo, así que las variables de control previstas (H4 y H5) no se pueden contrastar.
+
+## Resultados principales
 
 - Hay 5.861 respuestas válidas entre las rondas 8 y 11.
-- La media ponderada con **anweight** es aproximadamente 218,0 minutos en la ronda 8, 228,7 en la 9, 325,5 en la 10 y 282,4 en la 11.
-- Las medianas sin ponderar son 120, 180, 240 y 240 minutos, respectivamente.
-- Los contrastes iniciales detectan diferencias entre rondas. Brown-Forsythe también detecta varianzas distintas; por ello, la ANOVA se interpreta con cautela y se incluye Kruskal-Wallis como contraste complementario.
+- La mediana pasa de 120 minutos (ronda 8) a 240 (ronda 11). La media ponderada con **anweight** es 218, 229, 325 y 282 minutos, con un pico en la ronda 10.
+- **H1:** Kruskal-Wallis H(3) = 320,6, p = 3,5·10⁻⁶⁹, ε² = 0,054 (IC 95 % 0,044–0,066). La ANOVA de Welch llega a la misma conclusión: F(3; 3.156) = 93,4, p = 6,7·10⁻⁵⁸.
+- **H2:** Mann-Whitney W = 1.152.940, p = 6,4·10⁻²⁰, r = 0,17 (IC 95 % 0,13–0,21). El desplazamiento estimado entre las rondas 11 y 8 es de 60 minutos (IC 95 % 40–60).
+- **H3:** χ²(3) = 189,8, p = 6,8·10⁻⁴¹, V de Cramér = 0,16 (IC 95 % 0,13–0,18). Las respuestas válidas pasan del 66,2 % al 80,5 % (+14,2 puntos, IC 95 % 11,4–17,1).
 
-Son resultados exploratorios. Las rondas son muestras transversales y no permiten atribuir causalidad ni afirmar que se sigue a las mismas personas a lo largo del tiempo. Las medias descriptivas usan la ponderación ESS; los contrastes clásicos no incorporan el diseño muestral completo.
+Las tres hipótesis nulas se rechazan, pero los tamaños del efecto son pequeños. Las rondas son muestras transversales distintas, así que no permiten atribuir causalidad. En la ronda 10 España usó autocumplimentación (web y papel) por la COVID-19, en lugar de entrevista presencial, lo que obliga a comparar esa ronda con cautela.
 
 ## Cómo abrir el análisis
 
-Los archivos de datos ya están en la carpeta **data/**. Abre **analisis_ess_internet.Rmd** en RStudio desde la carpeta raíz del proyecto y pulsa **Knit** para generar el informe HTML.
+Los archivos de datos ya están en la carpeta **data/**. Abre **analisis_ess_internet.Rmd** en RStudio desde la carpeta raíz del proyecto y pulsa **Knit** para generar el informe HTML. El CSV también puede estar en la misma carpeta que el Rmd.
+
+El análisis usa los paquetes `nortest` y `fitdistrplus`. Si falta alguno, el propio informe lo instala desde CRAN la primera vez.
 
 ## Datos ESS y atribución
 
@@ -44,3 +58,4 @@ Los datos ESS se publican bajo [CC BY-NC-SA 4.0](https://creativecommons.org/lic
 ## Otras fuentes
 
 - [Guía ESS sobre ponderaciones y diseño muestral](https://www.europeansocialsurvey.org/sites/default/files/2023-06/ESS_weighting_data_1_1.pdf)
+- [ESS: información sobre España y el modo de recogida de la ronda 10](https://www.europeansocialsurvey.org/about/country-information/spain/spanish)
